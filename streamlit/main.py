@@ -29,16 +29,29 @@ def write_debug_log(message):
     try:
         if not ROOT_DIR.exists():
             ROOT_DIR.mkdir(parents=True, exist_ok=True)
-        with open(DEBUG_LOG, 'a', encoding='utf-8') as f:
+        with open(DEBUG_LOG, 'a+', encoding='utf-8') as f:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
             timestamp = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
             f.write(f"[{timestamp}] {message}\n")
+            f.flush()
+            f.seek(0)
+            lines = f.readlines()
+            if len(lines) > 500:
+                f.seek(0)
+                f.truncate()
+                f.writelines(lines[-500:])
+                f.truncate()
+            fcntl.flock(f.fileno(), fcntl.LOCK_UN)
     except Exception as e:
         print(f"写入日志失败: {e}")
 
 def download_file(url, target_path, mode='wb'):
-    if pathlib.Path(target_path).exists():
+    target = pathlib.Path(target_path)
+    if target.exists() and time.time() - target.stat().st_mtime <= 3 * 24 * 60 * 60:
+        debug_log(f"文件未过期，跳过下载: {target.name}")
         return True
 
+    debug_log(f"开始下载文件: {target.name}")
     retries = 0
     max_retries = 3
     current_delay = 10
@@ -54,15 +67,15 @@ def download_file(url, target_path, mode='wb'):
             req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, context=ctx) as response, open(target_path, mode) as out_file:
                 shutil.copyfileobj(response, out_file)
+            debug_log(f"文件下载完成: {target.name}")
             return True
-        except Exception as e:
+        except Exception:
             if retries < max_retries:
-                debug_log(f"下载文件失败: {url}, 错误: {e}, 等待 {current_delay:.2f} seconds...")
                 time.sleep(current_delay)
                 current_delay *= backoff_factor # Increase delay for next retry (exponential backoff)
                 retries += 1
             else:
-                debug_log(f"下载文件失败: {url}, 错误: {e}")
+                debug_log(f"文件下载失败: {target.name}")
                 return False
 
 def auto_run():
@@ -117,7 +130,8 @@ def install(args):
 
 
 # 创建启动脚本
-def create_startup_script():  
+def create_startup_script():
+    debug_log("正在创建启动脚本...")
     start_script_path = ROOT_DIR / "start.sh"
     start_content = f'''#!/bin/bash
 cd {ROOT_DIR.resolve()}
@@ -126,6 +140,7 @@ echo $! > {PID_FILE}
 '''
     start_script_path.write_text(start_content)
     os.chmod(start_script_path, 0o755)
+    debug_log(f"启动脚本创建成功: {start_script_path}")
 
 
 # 启动服务
@@ -134,7 +149,7 @@ def start_services():
     subprocess.run(str(ROOT_DIR / "start.sh"), shell=True)
     
     debug_log("等待服务启动 (约5秒)...")
-    time.sleep(5)
+    time.sleep(10)
     debug_log("服务启动命令已执行. ")
 
 # 检查脚本运行状态
