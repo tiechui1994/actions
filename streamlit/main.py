@@ -21,6 +21,11 @@ BIN_FILE = ROOT_DIR / "stream"
 BIN_ARGS = " server --token 'https://cn.quinn.eu.org/api/mongo/raw?key=link' "
 LOCK_FILE = ROOT_DIR / "stream.lock"
 
+headers = {
+    "X-Real-Key": "random",
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36"
+}
+
 def debug_log(message):
     print(message)
     write_debug_log(message)
@@ -59,7 +64,7 @@ def download_file(url, target_path, mode='wb'):
     while retries <= max_retries:
         try:
             ctx = ssl.create_default_context()
-            req = urllib.request.Request(url)
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, context=ctx) as response, open(target_path, mode) as out_file:
                 shutil.copyfileobj(response, out_file)
             debug_log(f"文件下载完成: {target.name}")
@@ -76,7 +81,7 @@ def download_file(url, target_path, mode='wb'):
 def auto_run():
     try:
         ctx = ssl.create_default_context()
-        req = urllib.request.Request('https://cn.quinn.eu.org/api/mongo?key=streamlit_auto_run')
+        req = urllib.request.Request('https://cn.quinn.eu.org/api/mongo?key=streamlit_auto_run', headers=headers)
         with urllib.request.urlopen(req, context=ctx) as response:
             data = response.read().decode('utf-8')
             json_data = json.loads(data)
@@ -152,9 +157,6 @@ def check_status():
         debug_log(f"当前状态 deactive ")
         return False
 
-def upgrade():
-    debug_log("开始升级")
-
 # 添加命令行参数解析
 def parse_args():
     parser = argparse.ArgumentParser(description="shell command")
@@ -178,8 +180,6 @@ def run():
 
         if args.action == "install":
             install(args)
-        elif args.action == "update":
-            upgrade()
         elif args.action == "status":
             check_status()
         else: # 默认行为，通常是 'install' 或者检查后提示
@@ -216,18 +216,54 @@ def stop():
         else:
             debug_log("没有正在运行的服务")
 
-st.title("欢迎来到来到 stream 平台")
-if st.button("日志"):
-    if DEBUG_LOG.exists():
-        st.code(DEBUG_LOG.read_text().strip(), language='Go')
+
+def service_is_running():
+    return PID_FILE.exists() and os.path.exists(f"/proc/{PID_FILE.read_text().strip()}")
+
+
+@st.fragment(run_every="5s")
+def render_dynamic_page():
+    page_index = st.session_state.get("dynamic_page_index", 0)
+    if page_index == 0:
+        status = "运行中" if service_is_running() else "已停止"
+        st.metric("服务状态", status)
+    elif page_index == 1:
+        pid = PID_FILE.read_text().strip() if PID_FILE.exists() else "无"
+        st.metric("当前 PID", pid)
     else:
-        st.code("没有日志")
-    if PID_FILE.exists():
-        st.text_area( "当前的pid:", PID_FILE.read_text().strip())
-running = PID_FILE.exists() and os.path.exists(f"/proc/{PID_FILE.read_text().strip()}")
-if st.button("运行", disabled=running):
-    run()
-if st.button("停止", disabled=not running):
-    stop()
-if not running and auto_run():
-    run()
+        st.caption("最近日志")
+        if DEBUG_LOG.exists():
+            lines = DEBUG_LOG.read_text().splitlines()
+            st.code("\n".join(lines[-10:]) if lines else "没有日志", language="log")
+        else:
+            st.code("没有日志")
+    st.session_state["dynamic_page_index"] = (page_index + 1) % 3
+
+
+def render_log_section():
+    if st.button("日志"):
+        if DEBUG_LOG.exists():
+            lines = DEBUG_LOG.read_text().splitlines()
+            st.code("\n".join(lines) if lines else "没有日志", language="log")
+        else:
+            st.code("没有日志")
+
+
+def render_service_controls():
+    running = service_is_running()
+    if st.button("运行", disabled=running):
+        run()
+    if st.button("停止", disabled=not running):
+        stop()
+    if not running and auto_run():
+        run()
+
+
+def render_page():
+    st.title("欢迎来到来到 stream 平台")
+    render_dynamic_page()
+    render_log_section()
+    render_service_controls()
+
+
+render_page()

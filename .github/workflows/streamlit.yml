@@ -21,5 +21,5 @@ jobs:
       - uses: ./action/streamlit
         timeout-minutes: 5
         with:
-          endpoint: ${{ inputs.default }}
+          endpoint: ${{ inputs.endpoint }}
           proxy: ''
